@@ -386,3 +386,160 @@ test('supports the toolchange, toolactivated, and toolcancel events', () => {
     expectTypeOf<ToolActivatedEventInit['toolName']>().toEqualTypeOf<string | undefined>();
     expectTypeOf<ToolCancelEventInit['toolName']>().toEqualTypeOf<string | undefined>();
 });
+
+test('exposes the tool manager on Window', () => {
+    expectTypeOf<Window['toolManager']>().toEqualTypeOf<WebMCP.ToolManager | undefined>();
+    expectTypeOf(window.toolManager).toEqualTypeOf<WebMCP.ToolManager | undefined>();
+    expectTypeOf<ImportedWebMCP.ToolManager>().toEqualTypeOf<WebMCP.ToolManager>();
+});
+
+test('infers toolManager input and output from natural language properties', () => {
+    const registered = window.toolManager?.registerTool({
+        name: 'search',
+        // Declared before the schemas on purpose: inference does not depend on property order.
+        execute: async (input, options) => {
+            expectTypeOf(input).toEqualTypeOf<{ query: string; limit?: number }>();
+            expectTypeOf(options.signal).toEqualTypeOf<AbortSignal>();
+            return { results: [input.query], order: 'asc' };
+        },
+        naturalLanguageProperties: {
+            title: 'Search',
+            description: 'Searches the page.',
+            inputSchema: {
+                type: 'object',
+                properties: { query: { type: 'string' }, limit: { type: 'integer' } },
+                required: ['query'],
+            },
+            outputSchema: {
+                type: 'object',
+                properties: {
+                    results: { type: 'array', items: { type: 'string' } },
+                    order: { enum: ['asc', 'desc'] },
+                },
+                required: ['results'],
+            },
+            annotations: { readOnlyHint: true },
+        },
+    }, { signal: new AbortController().signal, exposedTo: ['https://example.com'] });
+
+    expectTypeOf(registered).toEqualTypeOf<Promise<void> | undefined>();
+});
+
+test('rejects toolManager callbacks that disagree with their schemas', () => {
+    void window.toolManager?.registerTool({
+        name: 'input-mismatch',
+        naturalLanguageProperties: {
+            description: 'Must match its input schema.',
+            inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+            outputSchema: {},
+        },
+        // @ts-expect-error query is a string in inputSchema.
+        execute: (input: { query: number }) => input.query,
+    });
+
+    void window.toolManager?.registerTool({
+        name: 'output-mismatch',
+        naturalLanguageProperties: {
+            description: 'Must match its output schema.',
+            inputSchema: {},
+            outputSchema: { type: 'object', properties: { total: { type: 'number' } }, required: ['total'] },
+        },
+        // @ts-expect-error total is a number in outputSchema.
+        execute: () => ({ total: 'many' }),
+    });
+});
+
+declare const prebuiltToolManagerTool: WebMCP.ToolManagerTool;
+
+test('accepts toolManager tools without natural language properties, or with widened schemas', () => {
+    void window.toolManager?.registerTool({
+        name: 'in-page-only',
+        execute: (input) => expectTypeOf(input).toEqualTypeOf<Record<string, unknown>>(),
+    });
+    void window.toolManager?.registerTool({
+        name: 'widened',
+        naturalLanguageProperties: {
+            description: 'Does not infer from widened schemas.',
+            inputSchema: widenedSchema,
+            outputSchema: widenedSchema,
+        },
+        execute: (input) => {
+            expectTypeOf(input).toEqualTypeOf<Record<string, unknown>>();
+            return 'anything';
+        },
+    });
+    void window.toolManager?.registerTool(prebuiltToolManagerTool);
+});
+
+test('requires a description and both schemas in natural language properties', () => {
+    expectTypeOf<WebMCP.NaturalLanguageProperties>().toEqualTypeOf<{
+        title?: string;
+        description: string;
+        inputSchema: object;
+        outputSchema: object;
+        annotations?: WebMCP.ToolAnnotations;
+    }>();
+
+    void window.toolManager?.registerTool({
+        name: 'missing-output-schema',
+        // @ts-expect-error outputSchema is required.
+        naturalLanguageProperties: { description: 'Has no output schema.', inputSchema: {} },
+        execute: () => {},
+    });
+    void window.toolManager?.registerTool({
+        name: 'legacy-shape',
+        // @ts-expect-error description belongs in naturalLanguageProperties.
+        description: 'Uses the document.modelContext shape.',
+        execute: () => {},
+    });
+});
+
+test('exposes a named inferred toolManager tool type', () => {
+    expectTypeOf<WebMCP.ToolManagerToolFromSchema<SearchSchema, SearchResultsSchema>['execute']>()
+        .parameter(0)
+        .toEqualTypeOf<{ query: string }>();
+    expectTypeOf<WebMCP.ToolManagerToolFromSchema<SearchSchema, SearchResultsSchema>['execute']>()
+        .returns
+        .toEqualTypeOf<WebMCP.MaybePromise<string[]>>();
+});
+
+test('supports waitForToolsUntil on the tool manager', () => {
+    if (window.toolManager) {
+        expectTypeOf(window.toolManager.waitForToolsUntil(Promise.resolve(42))).toEqualTypeOf<void>();
+        // @ts-expect-error promise must be a Promise.
+        window.toolManager.waitForToolsUntil('invalid');
+    }
+});
+
+test('supports Tool.execute', async () => {
+    expectTypeOf(tool.execute()).toEqualTypeOf<Promise<any>>();
+    await tool.execute({ query: 'test' }, { signal: new AbortController().signal });
+    // @ts-expect-error inputObject must be an object.
+    await tool.execute('invalid');
+
+    expectTypeOf<WebMCP.ToolExecuteOptions>().toEqualTypeOf<{ signal?: AbortSignal }>();
+    expectTypeOf<WebMCP.ModelContextExecuteToolOptions>().toEqualTypeOf<WebMCP.ToolExecuteOptions>();
+    expectTypeOf<WebMCP.ModelContextRegisterToolOptions>().toEqualTypeOf<WebMCP.ToolManagerRegisterToolOptions>();
+});
+
+test('supports the toolactivated and toolcancel events on the tool manager', () => {
+    window.toolManager?.addEventListener('toolactivated', (event) => {
+        expectTypeOf(event).toEqualTypeOf<ToolActivatedEvent>();
+    });
+    window.toolManager?.addEventListener('toolcancel', (event) => {
+        expectTypeOf(event).toEqualTypeOf<ToolCancelEvent>();
+    });
+
+    if (window.toolManager) {
+        window.toolManager.ontoolactivated = (event) => {
+            expectTypeOf(event).toEqualTypeOf<ToolActivatedEvent>();
+        };
+        window.toolManager.ontoolcancel = (event) => {
+            expectTypeOf(event).toEqualTypeOf<ToolCancelEvent>();
+        };
+        window.toolManager.ontoolactivated = null;
+        window.toolManager.ontoolcancel = null;
+        // @ts-expect-error toolchange is fired at ModelContext.
+        window.toolManager.ontoolchange = null;
+    }
+});

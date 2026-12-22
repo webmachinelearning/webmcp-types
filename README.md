@@ -69,22 +69,24 @@ you may need the following in `webpack.config.js`:
 
 ### Infer types from schemas
 
-When `inputSchema` and `outputSchema` are written inline, `registerTool()` infers the type of
+When `inputSchema` and `outputSchema` are written inline, `toolManager.registerTool()` infers the type of
 `execute`'s input and checks its return value against the output schema:
 
 ```ts
-document.modelContext?.registerTool({
+window.toolManager?.registerTool({
   name: "search",
-  description: "Searches the catalog.",
-  inputSchema: {
-    type: "object",
-    properties: { query: { type: "string" }, limit: { type: "integer" } },
-    required: ["query"],
-  },
-  outputSchema: {
-    type: "object",
-    properties: { results: { type: "array", items: { type: "string" } } },
-    required: ["results"],
+  naturalLanguageProperties: {
+    description: "Searches the catalog.",
+    inputSchema: {
+      type: "object",
+      properties: { query: { type: "string" }, limit: { type: "integer" } },
+      required: ["query"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: { results: { type: "array", items: { type: "string" } } },
+      required: ["results"],
+    },
   },
   // input: { query: string; limit?: number }
   // return type: { results: string[] } (or a Promise of it)
@@ -92,8 +94,11 @@ document.modelContext?.registerTool({
 });
 ```
 
-Tools without schemas, or whose schemas are typed as a plain `object`, fall back to a
+Tools without `naturalLanguageProperties`, or whose schemas are typed as a plain `object`, fall back to a
 `Record<string, unknown>` input and an `unknown` return type.
+
+The deprecated `document.modelContext.registerTool()` infers the same types from its top-level
+`inputSchema` and `outputSchema`.
 
 > [!NOTE]
 > If `execute` declares no parameters (e.g. `() => ({ status: "ok" })`), TypeScript checks it before
