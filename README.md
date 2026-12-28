@@ -105,6 +105,27 @@ The deprecated `document.modelContext.registerTool()` infers the same types from
 > inferring the output schema, so returned `enum`/`const` values are widened (e.g. to `string`) and
 > rejected. Declaring the input parameter (e.g. `(input) => ...`) avoids this.
 
+### Discover and execute tools
+
+`ToolSource` tracks the tools of a window, and `Tool.execute()` runs one:
+
+```ts
+const toolSource = new ToolSource(iframe.contentWindow!, { fromOrigins: ["https://example.com"] });
+toolSource.onchange = async () => {
+  const tool = toolSource.tools.find((tool) => tool.name === "search");
+  try {
+    const result = await tool?.execute({ query: "tea" });
+  } catch (error) {
+    if (error instanceof ToolExecutionError) {
+      // The tool itself rejected; error.cause is a copy of what it rejected with.
+    }
+  }
+};
+```
+
+`ToolSource` and `ToolExecutionError` are declared as globals. Check `"ToolSource" in globalThis`
+before using them in a browser that may not support them.
+
 ### Run the type tests
 
 - `npm install`

@@ -74,27 +74,69 @@ namespace WebMCP {
     type ToolExecuteCallback<TInput extends object = Record<string, unknown>, TOutput = unknown> = (inputObject: TInput, options: ToolExecuteCallbackOptions) => MaybePromise<TOutput>;
 
     /**
+     * The effect of executing a tool.
+     * - `"none"`: the tool only reads data.
+     * - `"modifies"`: the tool modifies state, but the change is not significant and can be easily undone.
+     * - `"consequential"`: the tool's effects are significant, real-world, or non-reversible, ex: booking a flight, transferring money.
+     */
+    type ToolEffect = "unknown" | "none" | "modifies" | "consequential";
+
+    /**
+     * Whether the author trusts the data in a tool's output.
+     * - `"trusted"`: the author vouches for the data.
+     * - `"untrusted"`: the output contains data the author does not trust, ex: content written by other users of the site.
+     */
+    type ToolOutputTrust = "unknown" | "trusted" | "untrusted";
+
+    /**
+     * Who a tool is intended for.
+     * - `"user"`: end-user interactions.
+     * - `"developer"`: developer tooling, such as debugging or testing.
+     */
+    type ToolAudience = "unknown" | "user" | "developer";
+
+    /**
      * Metadata about a tool's behavior.
      */
     interface ToolAnnotations {
         /**
+         * The effect of executing the tool. It helps agents decide when to ask the user for confirmation first.
+         * @default "unknown"
+         */
+        effectHint?: ToolEffect;
+        /**
+         * Whether the author trusts the data in the tool's output.
+         * @default "unknown"
+         */
+        outputTrustHint?: ToolOutputTrust;
+        /**
+         * Who the tool is intended for.
+         * @default "unknown"
+         */
+        audienceHint?: ToolAudience;
+        /**
          * If `true`, the tool does not modify any state and only reads data.
          * @default false
+         * @deprecated Use `effectHint: "none"` instead.
          */
+        // TODO: Remove the boolean hints once the enum hints reach Chrome's stable channel.
         readOnlyHint?: boolean;
         /**
          * If `true`, indicates the tool may return content from untrusted sources.
          * @default false
+         * @deprecated Use `outputTrustHint: "untrusted"` instead.
          */
         untrustedContentHint?: boolean;
         /**
          * If `true`, indicates that executing the tool will result in consequential actions that are significant, real-world, or non-reversible, ex: booking a flight, transferring money.
          * @default false
+         * @deprecated Use `effectHint: "consequential"` instead.
          */
         consequentialHint?: boolean;
         /**
          * If `true`, indicates that the tool is intended for debugging and developer tooling rather than end-user interactions.
          * @default false
+         * @deprecated Use `audienceHint: "developer"` instead.
          */
         debugging?: boolean;
     }
@@ -162,8 +204,19 @@ namespace WebMCP {
          */
         signal?: AbortSignal;
         /**
-         * A list of origins that are allowed to call this tool.
+         * The origins of the documents this tool is exposed to, besides same-origin documents.
          */
+        exposedToOrigins?: string[];
+        /**
+         * The origins this document's ancestors can have for the browser's agent to use the tool, besides this document's own origin.
+         * `["*"]` allows ancestors of any origin.
+         */
+        composedUnderAncestorOrigins?: string[];
+        /**
+         * A list of origins that are allowed to call this tool.
+         * @deprecated Use `exposedToOrigins` instead.
+         */
+        // TODO: Remove once `exposedToOrigins` reaches Chrome's stable channel.
         exposedTo?: string[];
     }
 
@@ -219,7 +272,22 @@ namespace WebMCP {
     type ModelContextRegisterToolOptions = ToolManagerRegisterToolOptions;
 
     /**
+     * Options for constructing a `ToolSource`.
+     */
+    interface ToolSourceOptions {
+        /**
+         * The origins whose tools to list, besides same-origin documents. A document's tools are only listed if it exposes them to this document's origin.
+         */
+        fromOrigins?: string[];
+        /**
+         * An AbortSignal that stops the `ToolSource`: `tools` is emptied, and a last `change` event is fired if it wasn't already empty.
+         */
+        signal?: AbortSignal;
+    }
+
+    /**
      * Options for querying registered tools.
+     * @deprecated Use `ToolSourceOptions` with `new ToolSource()` instead.
      */
     interface ModelContextGetToolOptions {
         /**
@@ -245,8 +313,8 @@ namespace WebMCP {
 
     /**
      * Represents a tool that has been registered and exposed to a document for execution.
-     * It is obtained by `getTools()`, and executed with `execute()`.
-     * A `Tool` is a snapshot of the tool at the time `getTools()` discovered it, and identifies that specific registration of the tool:
+     * It is obtained from a `ToolSource`'s `tools`, and executed with `execute()`.
+     * A `Tool` is a snapshot of the tool at the time the `ToolSource` listed it, and identifies that specific registration of the tool:
      * if that tool is unregistered, executing the `Tool` fails, even if a new tool is later registered under the same name.
      */
     interface Tool {
@@ -265,12 +333,12 @@ namespace WebMCP {
          */
         readonly description: string;
         /**
-         * A JSON Schema object describing the expected input parameters for the tool, or `null` if the tool was registered without one.
+         * A JSON Schema object describing the expected input parameters for the tool, or `null` if the tool was registered without natural language properties.
          * It is a deep copy of the schema provided at tool registration, via `NaturalLanguageProperties.inputSchema`.
          */
         readonly inputSchema: object | null;
         /**
-         * A JSON Schema object describing the expected output structure for the tool, or `null` if the tool was registered without one.
+         * A JSON Schema object describing the expected output structure for the tool, or `null` if the tool was registered without natural language properties.
          * Tool output is expected to conform to the provided schema, and agents may reject outputs that do not validate.
          * It is a deep copy of the schema provided at tool registration, via `NaturalLanguageProperties.outputSchema`.
          */
@@ -295,9 +363,11 @@ namespace WebMCP {
         readonly annotations: ToolAnnotations | null;
         /**
          * Executes the tool on the document it was registered on.
+         * The input and the result are copied as JSON, or structured-cloned if the tool has no natural language properties.
          * @param inputObject The input parameters for the tool. If omitted, the tool receives an empty object.
          * @param options Execution options.
-         * @returns A promise that resolves with the tool's result.
+         * @returns A promise that resolves with the tool's result, or `null` if a tool with natural language properties returned nothing.
+         * It rejects with a `ToolExecutionError` if the tool itself rejected, and with another `DOMException` if the tool never ran, ex: a `NotFoundError` if it is no longer registered.
          */
         execute(inputObject?: object, options?: ToolExecuteOptions): Promise<any>;
     }
@@ -308,35 +378,43 @@ namespace WebMCP {
     // TODO: Remove once Chrome 160 reaches the stable channel.
     type RegisteredTool = Tool;
 
+    type ToolExecutionError = globalThis.ToolExecutionError;
+
+    interface ToolSourceEventMap {
+        "change": Event;
+    }
+
+    type ToolSource = globalThis.ToolSource;
+
     /**
      * Initialization options for a `ToolActivatedEvent`.
+     * @deprecated The `toolactivated` event was removed from the draft.
      */
     type ToolActivatedEventInit = globalThis.ToolActivatedEventInit;
 
     /**
-     * Event dispatched at a `ToolManager` when the execution of a tool begins.
+     * Event dispatched when the execution of a tool begins.
+     * @deprecated The `toolactivated` event was removed from the draft.
      */
     type ToolActivatedEvent = globalThis.ToolActivatedEvent;
 
     /**
      * Initialization options for a `ToolCancelEvent`.
+     * @deprecated The `toolcancel` event was removed from the draft.
      */
     type ToolCancelEventInit = globalThis.ToolCancelEventInit;
 
     /**
-     * Event dispatched at a `ToolManager` when the execution of a tool is cancelled.
+     * Event dispatched when the execution of a tool is cancelled.
+     * @deprecated The `toolcancel` event was removed from the draft.
      */
     type ToolCancelEvent = globalThis.ToolCancelEvent;
 
-    interface ToolManagerEventMap {
-        "toolactivated": ToolActivatedEvent;
-        "toolcancel": ToolCancelEvent;
-    }
-
     /**
-     * The ToolManager interface lets a document register tools, handle their execution, and control when they are ready.
+     * The ToolManager interface lets a document register tools and control when they are ready.
+     * Tools registered with it are discovered with `ToolSource`, and executed with `Tool.execute()`.
      */
-    interface ToolManager extends EventTarget {
+    interface ToolManager {
         /**
          * Registers a new tool and infers its execute input and output from its input and output schemas.
          * Tools without natural language properties, or with widened `object` schemas, fall back to `Record<string, unknown>` input and `unknown` output.
@@ -354,36 +432,22 @@ namespace WebMCP {
          * Multiple promises can be registered; the document's tools are considered ready once every promise has settled or timed out.
          * @param promise A promise that settles once the document's tools are ready.
          * @throws {DOMException} `InvalidStateError` if the document is not fully active.
-         * @throws {DOMException} `NotAllowedError` if the document is not allowed to use the "tools" feature.
          */
         waitForToolsUntil(promise: Promise<any>): void;
-        /**
-         * Event handler for the toolactivated event.
-         */
-        ontoolactivated: ((this: ToolManager, ev: ToolActivatedEvent) => any) | null;
-        /**
-         * Event handler for the toolcancel event.
-         */
-        ontoolcancel: ((this: ToolManager, ev: ToolCancelEvent) => any) | null;
-
-        addEventListener<K extends keyof ToolManagerEventMap>(type: K, listener: (this: ToolManager, ev: ToolManagerEventMap[K]) => any, options?: boolean | AddEventListenerOptions): void;
-        addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;
-        removeEventListener<K extends keyof ToolManagerEventMap>(type: K, listener: (this: ToolManager, ev: ToolManagerEventMap[K]) => any, options?: boolean | EventListenerOptions): void;
-        removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void;
     }
 
+    /** @deprecated `ModelContext` was removed from the draft. */
     interface ModelContextEventMap {
         "toolchange": Event;
-        /** @deprecated Listen on `window.toolManager` instead. */
         "toolactivated": ToolActivatedEvent;
-        /** @deprecated Listen on `window.toolManager` instead. */
         "toolcancel": ToolCancelEvent;
     }
 
     /**
-     * The ModelContext interface provides methods for discovering tools.
+     * The ModelContext interface provides methods for registering and discovering tools.
+     * @deprecated `ModelContext` was removed from the draft. Register tools with `window.toolManager`, and discover them with `new ToolSource()`.
      */
-    // TODO: Remove the deprecated members, and the types only they use, once `window.toolManager` reaches Chrome's stable channel.
+    // TODO: Remove this interface, and the types only it uses, once `window.toolManager` and `ToolSource` reach Chrome's stable channel.
     interface ModelContext extends EventTarget {
         /**
          * Registers a new tool and infers its execute input and output from its input and output schemas.
@@ -410,6 +474,7 @@ namespace WebMCP {
         /**
          * Returns a list of registered tools exposed to this document.
          * @param options Filtering options.
+         * @deprecated Use `new ToolSource()` instead.
          */
         getTools(options?: ModelContextGetToolOptions): Promise<Tool[]>;
         /**
@@ -422,16 +487,17 @@ namespace WebMCP {
         executeTool(tool: Tool, inputObject?: object, options?: ModelContextExecuteToolOptions): Promise<string>;
         /**
          * Event handler for the toolchange event.
+         * @deprecated Use `ToolSource.onchange` instead.
          */
         ontoolchange: ((this: ModelContext, ev: Event) => any) | null;
         /**
          * Event handler for the toolactivated event.
-         * @deprecated Use `window.toolManager.ontoolactivated` instead.
+         * @deprecated The `toolactivated` event was removed from the draft.
          */
         ontoolactivated: ((this: ModelContext, ev: ToolActivatedEvent) => any) | null;
         /**
          * Event handler for the toolcancel event.
-         * @deprecated Use `window.toolManager.ontoolcancel` instead.
+         * @deprecated The `toolcancel` event was removed from the draft.
          */
         ontoolcancel: ((this: ModelContext, ev: ToolCancelEvent) => any) | null;
 
@@ -445,7 +511,8 @@ namespace WebMCP {
 interface Document {
     /**
      * The model context for the current document.
-     * May be undefined if the browser doesn't support WebMCP.
+     * May be undefined if the browser doesn't support WebMCP, or no longer has `ModelContext`.
+     * @deprecated `ModelContext` was removed from the draft. Use `window.toolManager` and `new ToolSource()` instead.
      */
     readonly modelContext?: WebMCP.ModelContext;
 }
@@ -458,6 +525,60 @@ interface Window {
     readonly toolManager?: WebMCP.ToolManager;
 }
 
+/**
+ * Tracks the tools that the current document of a browsing context exposes to this document, across navigations.
+ * It is constructed with the WindowProxy of that browsing context, ex: `iframe.contentWindow`, `window.parent`, or the return value of `window.open()`.
+ */
+interface ToolSource extends EventTarget {
+    /**
+     * The WindowProxy that was given to the constructor.
+     */
+    readonly source: WindowProxy;
+    /**
+     * The tools that the source's current document exposes to this document, sorted by name.
+     * It starts empty, and is replaced with a new array each time the set of tools changes, which also fires a `change` event.
+     */
+    readonly tools: ReadonlyArray<WebMCP.Tool>;
+    /**
+     * Event handler for the change event.
+     */
+    onchange: ((this: ToolSource, ev: Event) => any) | null;
+
+    addEventListener<K extends keyof WebMCP.ToolSourceEventMap>(type: K, listener: (this: ToolSource, ev: WebMCP.ToolSourceEventMap[K]) => any, options?: boolean | AddEventListenerOptions): void;
+    addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;
+    removeEventListener<K extends keyof WebMCP.ToolSourceEventMap>(type: K, listener: (this: ToolSource, ev: WebMCP.ToolSourceEventMap[K]) => any, options?: boolean | EventListenerOptions): void;
+    removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void;
+}
+
+var ToolSource: {
+    prototype: ToolSource;
+    /**
+     * @param source The WindowProxy of the browsing context to track.
+     * @param options Filtering and lifetime options.
+     * @throws {DOMException} `InvalidStateError` if this document is not fully active, or if that browsing context has been discarded.
+     * @throws {DOMException} `SecurityError` if `options.fromOrigins` has an entry that isn't a potentially trustworthy origin.
+     */
+    new(source: WindowProxy, options?: WebMCP.ToolSourceOptions): ToolSource;
+};
+
+/**
+ * The exception that `Tool.execute()` rejects with when the tool's execute callback rejected or threw.
+ * Its `message` is the message of the value the tool rejected with.
+ */
+interface ToolExecutionError extends DOMException {
+    /**
+     * A structured clone of the value the tool rejected with, or `undefined` if that value could not be cloned.
+     */
+    readonly cause: any;
+}
+
+// Not constructible. Declared like the DOM library's other constructor-less interfaces, so that `instanceof` narrows.
+var ToolExecutionError: {
+    prototype: ToolExecutionError;
+    new(): ToolExecutionError;
+};
+
+/** @deprecated The `toolactivated` event was removed from the draft. */
 interface ToolActivatedEventInit extends EventInit {
     /**
      * The name of the tool whose execution has started.
@@ -466,7 +587,8 @@ interface ToolActivatedEventInit extends EventInit {
 }
 
 /**
- * The event dispatched at a `ToolManager` object when the execution of a tool begins.
+ * The event dispatched when the execution of a tool begins.
+ * @deprecated The `toolactivated` event was removed from the draft.
  */
 interface ToolActivatedEvent extends Event {
     /**
@@ -475,11 +597,13 @@ interface ToolActivatedEvent extends Event {
     readonly toolName: string;
 }
 
+/** @deprecated The `toolactivated` event was removed from the draft. */
 var ToolActivatedEvent: {
     prototype: ToolActivatedEvent;
     new(type: string, eventInitDict?: ToolActivatedEventInit): ToolActivatedEvent;
 };
 
+/** @deprecated The `toolcancel` event was removed from the draft. */
 interface ToolCancelEventInit extends EventInit {
     /**
      * The name of the tool whose execution was cancelled.
@@ -488,7 +612,8 @@ interface ToolCancelEventInit extends EventInit {
 }
 
 /**
- * The event dispatched at a `ToolManager` object when the execution of a tool is cancelled.
+ * The event dispatched when the execution of a tool is cancelled.
+ * @deprecated The `toolcancel` event was removed from the draft.
  */
 interface ToolCancelEvent extends Event {
     /**
@@ -497,6 +622,7 @@ interface ToolCancelEvent extends Event {
     readonly toolName: string;
 }
 
+/** @deprecated The `toolcancel` event was removed from the draft. */
 var ToolCancelEvent: {
     prototype: ToolCancelEvent;
     new(type: string, eventInitDict?: ToolCancelEventInit): ToolCancelEvent;
