@@ -596,3 +596,25 @@ test('reports a tool rejection as a ToolExecutionError', async () => {
     expectTypeOf<WebMCP.ToolExecutionError>().toEqualTypeOf<ToolExecutionError>();
     expectTypeOf<ToolExecutionError>().toExtend<DOMException>();
 });
+
+test('declares Tool and ToolManager as globals', () => {
+    const value: unknown = null;
+    if (value instanceof Tool) {
+        expectTypeOf(value).toEqualTypeOf<Tool>();
+        expectTypeOf(value.execute).toEqualTypeOf<WebMCP.Tool['execute']>();
+    }
+    if (value instanceof ToolManager) {
+        expectTypeOf(value).toEqualTypeOf<ToolManager>();
+    }
+
+    const toolOrName = null as unknown as WebMCP.Tool | string;
+    if (toolOrName instanceof Tool) {
+        expectTypeOf(toolOrName).toEqualTypeOf<Tool>();
+    } else {
+        expectTypeOf(toolOrName).toEqualTypeOf<string>();
+    }
+
+    expectTypeOf<WebMCP.Tool>().toEqualTypeOf<Tool>();
+    expectTypeOf<WebMCP.ToolManager>().toEqualTypeOf<ToolManager>();
+    expectTypeOf(window.toolManager).toEqualTypeOf<ToolManager | undefined>();
+});

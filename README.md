@@ -123,8 +123,8 @@ toolSource.onchange = async () => {
 };
 ```
 
-`ToolSource` and `ToolExecutionError` are declared as globals. Check `"ToolSource" in globalThis`
-before using them in a browser that may not support them.
+`Tool`, `ToolManager`, `ToolSource` and `ToolExecutionError` are declared as globals. Check
+`"ToolSource" in globalThis` before using them in a browser that may not support them.
 
 ### Run the type tests
 
