@@ -601,7 +601,7 @@ interface ToolExecutionError extends DOMException {
     /**
      * A structured clone of the value the tool rejected with, or `undefined` if that value could not be cloned.
      */
-    readonly cause: any;
+    readonly cause: unknown;
 }
 
 var ToolExecutionError: {

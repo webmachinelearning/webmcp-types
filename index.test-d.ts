@@ -430,6 +430,12 @@ test('infers toolManager input and output from natural language properties', () 
     });
 
     expectTypeOf(registered).toEqualTypeOf<Promise<void> | undefined>();
+    expectTypeOf<WebMCP.ToolManagerRegisterToolOptions>().toEqualTypeOf<{
+        signal?: AbortSignal;
+        exposedToOrigins?: string[];
+        composedUnderAncestorOrigins?: string[];
+        exposedTo?: string[];
+    }>();
 });
 
 test('rejects toolManager callbacks that disagree with their schemas', () => {
@@ -543,7 +549,7 @@ test('rejects annotation hints outside their enums', () => {
     });
 });
 
-test('the tool manager is not an event target', () => {
+test('rejects event handlers and listeners on the tool manager', () => {
     if (window.toolManager) {
         // @ts-expect-error The toolactivated and toolcancel events were removed from the draft.
         window.toolManager.ontoolactivated = null;
@@ -562,21 +568,23 @@ test('tracks tools with ToolSource', () => {
     expectTypeOf<WebMCP.ToolSource>().toEqualTypeOf<ToolSource>();
     expectTypeOf(new ToolSource(window.parent)).toEqualTypeOf<ToolSource>();
     expectTypeOf(toolSource.source).toEqualTypeOf<WindowProxy>();
-    expectTypeOf(toolSource.tools).toEqualTypeOf<ReadonlyArray<WebMCP.Tool>>();
+    expectTypeOf(toolSource.tools).toEqualTypeOf<ReadonlyArray<Tool>>();
     expectTypeOf<WebMCP.ToolSourceOptions>().toEqualTypeOf<{ fromOrigins?: string[]; signal?: AbortSignal }>();
+    expectTypeOf<ToolSource>().toExtend<EventTarget>();
 
     toolSource.onchange = (event) => {
         expectTypeOf(event).toEqualTypeOf<Event>();
     };
-    toolSource.addEventListener('change', (event) => {
+    toolSource.addEventListener('change', function (event) {
+        expectTypeOf(this).toEqualTypeOf<ToolSource>();
         expectTypeOf(event).toEqualTypeOf<Event>();
     });
     toolSource.onchange = null;
 
+    // @ts-expect-error source is read-only.
+    toolSource.source = window;
     // @ts-expect-error tools is read-only.
     toolSource.tools = [];
-    // @ts-expect-error tools is a frozen array.
-    toolSource.tools.push(tool);
     // @ts-expect-error source is required.
     new ToolSource();
     // @ts-expect-error source must be a WindowProxy.
@@ -589,7 +597,9 @@ test('reports a tool rejection as a ToolExecutionError', async () => {
     } catch (error) {
         if (error instanceof ToolExecutionError) {
             expectTypeOf(error).toEqualTypeOf<ToolExecutionError>();
-            expectTypeOf(error.cause).toEqualTypeOf<any>();
+            expectTypeOf(error.cause).toEqualTypeOf<unknown>();
+            // @ts-expect-error cause is read-only.
+            error.cause = null;
         }
     }
 
@@ -597,17 +607,13 @@ test('reports a tool rejection as a ToolExecutionError', async () => {
     expectTypeOf<ToolExecutionError>().toExtend<DOMException>();
 });
 
-test('declares Tool and ToolManager as globals', () => {
-    const value: unknown = null;
-    if (value instanceof Tool) {
-        expectTypeOf(value).toEqualTypeOf<Tool>();
-        expectTypeOf(value.execute).toEqualTypeOf<WebMCP.Tool['execute']>();
-    }
-    if (value instanceof ToolManager) {
-        expectTypeOf(value).toEqualTypeOf<ToolManager>();
-    }
+declare const toolOrName: WebMCP.Tool | string;
+declare const unknownValue: unknown;
 
-    const toolOrName = null as unknown as WebMCP.Tool | string;
+test('declares Tool and ToolManager as globals', () => {
+    if (unknownValue instanceof ToolManager) {
+        expectTypeOf(unknownValue).toEqualTypeOf<ToolManager>();
+    }
     if (toolOrName instanceof Tool) {
         expectTypeOf(toolOrName).toEqualTypeOf<Tool>();
     } else {
