@@ -69,7 +69,7 @@ namespace WebMCP {
      * Callback for tool execution.
      * @param inputObject The input parameters for the tool, as defined by its inputSchema.
      * @param options Options passed when executing the tool.
-     * @returns A promise that resolves with the tool's output, as defined by its outputSchema.
+     * @returns The tool's output, as defined by its outputSchema, or a promise for it.
      */
     type ToolExecuteCallback<TInput extends object = Record<string, unknown>, TOutput = unknown> = (inputObject: TInput, options: ToolExecuteCallbackOptions) => MaybePromise<TOutput>;
 
@@ -97,6 +97,7 @@ namespace WebMCP {
 
     /**
      * Metadata about a tool's behavior.
+     * Browsers ignore the hints they don't know, so set both the enum hints and the deprecated boolean hints to support both.
      */
     interface ToolAnnotations {
         /**
@@ -150,7 +151,7 @@ namespace WebMCP {
          */
         title?: string;
         /**
-         * Natural-language description of what the tool does.
+         * Natural-language description of what the tool does. Must not be empty.
          */
         description: string;
         /**
@@ -200,21 +201,24 @@ namespace WebMCP {
      */
     interface ToolManagerRegisterToolOptions {
         /**
-         * An AbortSignal that can be used to unregister the tool.
+         * An AbortSignal that unregisters the tool when aborted. It is the only way to unregister a tool.
          */
         signal?: AbortSignal;
         /**
          * The origins of the documents this tool is exposed to, besides same-origin documents.
+         * Those documents must also list this document's origin in `ToolSourceOptions.fromOrigins`. `"*"` is not accepted.
+         * @default []
          */
         exposedToOrigins?: string[];
         /**
          * The origins this document's ancestors can have for the browser's agent to use the tool, besides this document's own origin.
-         * `["*"]` allows ancestors of any origin.
+         * `["*"]` allows ancestors of any origin. A cross-origin embedder must also delegate the `tool-composition` permissions policy.
+         * @default []
          */
         composedUnderAncestorOrigins?: string[];
         /**
          * A list of origins that are allowed to call this tool.
-         * @deprecated Use `exposedToOrigins` instead.
+         * @deprecated Use `exposedToOrigins` instead. Browsers ignore the one they don't know, so pass both to support both.
          */
         // TODO: Remove once `exposedToOrigins` reaches Chrome's stable channel.
         exposedTo?: string[];
@@ -277,6 +281,7 @@ namespace WebMCP {
     interface ToolSourceOptions {
         /**
          * The origins whose tools to list, besides same-origin documents. A document's tools are only listed if it exposes them to this document's origin.
+         * @default []
          */
         fromOrigins?: string[];
         /**
@@ -443,7 +448,7 @@ interface Document {
 interface Window {
     /**
      * The tool manager for the window's current document.
-     * May be undefined if the browser doesn't support WebMCP, or only supports registering tools with `document.modelContext`.
+     * May be undefined if the browser doesn't support WebMCP, only supports registering tools with `document.modelContext`, or the page is not a secure context.
      */
     readonly toolManager?: ToolManager;
 }
@@ -455,6 +460,7 @@ interface Window {
  * It is obtained from a `ToolSource`'s `tools`, and executed with `execute()`.
  * A `Tool` is a snapshot of the tool at the time the `ToolSource` listed it, and identifies that specific registration of the tool:
  * if that tool is unregistered, executing the `Tool` fails, even if a new tool is later registered under the same name.
+ * A `ToolSource` creates new `Tool` objects each time its tools change, so compare tools by `name`, not by identity.
  */
 interface Tool {
     /**
@@ -505,8 +511,9 @@ interface Tool {
      * The input and the result are copied as JSON, or structured-cloned if the tool has no natural language properties.
      * @param inputObject The input parameters for the tool. If omitted, the tool receives an empty object.
      * @param options Execution options.
-     * @returns A promise that resolves with the tool's result, or `null` if a tool with natural language properties returned nothing.
-     * It rejects with a `ToolExecutionError` if the tool itself rejected, and with another `DOMException` if the tool never ran, ex: a `NotFoundError` if it is no longer registered.
+     * @returns A promise that resolves with a copy of the tool's result, or `null` if a tool with natural language properties returned nothing.
+     * It rejects with a `ToolExecutionError` if the tool itself rejected, and with another exception if the browser could not run the tool or copy its input or result,
+     * ex: a `NotFoundError` if it is no longer registered, an `InvalidStateError` if its document is in another tab or popup, or the abort reason if `options.signal` is aborted.
      */
     execute(inputObject?: object, options?: WebMCP.ToolExecuteOptions): Promise<any>;
 }
@@ -530,6 +537,9 @@ interface ToolManager {
      * Declaring the input parameter (e.g. `(input) => ...`) avoids this.
      * @param tool The tool definition.
      * @param options Registration options.
+     * @returns A promise that resolves once the tool is registered. It rejects with an `InvalidStateError` if the name is invalid or already registered, the description is empty,
+     * or the document is not fully active; with a `SecurityError` if an origin in `options` isn't potentially trustworthy; with a `TypeError` if a schema doesn't serialize to a JSON object;
+     * and with the abort reason if `options.signal` is already aborted.
      */
     registerTool<const TInputSchema extends object = object, const TOutputSchema extends object = object>(tool: WebMCP.ToolManagerToolFromSchema<TInputSchema, TOutputSchema>, options?: WebMCP.ToolManagerRegisterToolOptions): Promise<void>;
     /**
@@ -585,7 +595,7 @@ var ToolSource: {
 
 /**
  * The exception that `Tool.execute()` rejects with when the tool's execute callback rejected or threw.
- * Its `message` is the message of the value the tool rejected with.
+ * Its `message` is that value's `message` property, or its string conversion if it has none.
  */
 interface ToolExecutionError extends DOMException {
     /**

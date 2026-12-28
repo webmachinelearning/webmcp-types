@@ -112,16 +112,18 @@ The deprecated `document.modelContext.registerTool()` infers the same types from
 ```ts
 const toolSource = new ToolSource(iframe.contentWindow!, { fromOrigins: ["https://example.com"] });
 toolSource.onchange = async () => {
-  const tool = toolSource.tools.find((tool) => tool.name === "search");
+  const search = toolSource.tools.find((tool) => tool.name === "search");
   try {
-    const result = await tool?.execute({ query: "tea" });
+    console.log(await search?.execute({ query: "tea" }));
   } catch (error) {
-    if (error instanceof ToolExecutionError) {
-      // The tool itself rejected; error.cause is a copy of what it rejected with.
-    }
+    // The tool itself rejected; error.cause is a copy of what it rejected with.
+    if (error instanceof ToolExecutionError) console.error(error.cause);
   }
 };
 ```
+
+A cross-origin document's tools are only listed if it registered them with `exposedToOrigins` naming
+this document's origin.
 
 `Tool`, `ToolManager`, `ToolSource` and `ToolExecutionError` are declared as globals. Check
 `"ToolSource" in globalThis` before using them in a browser that may not support them.
