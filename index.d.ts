@@ -97,7 +97,6 @@ namespace WebMCP {
 
     /**
      * Metadata about a tool's behavior.
-     * Browsers ignore the hints they don't know, so set both the enum hints and the deprecated boolean hints to support both.
      */
     interface ToolAnnotations {
         /**
@@ -115,31 +114,6 @@ namespace WebMCP {
          * @default "unknown"
          */
         audienceHint?: ToolAudience;
-        /**
-         * If `true`, the tool does not modify any state and only reads data.
-         * @default false
-         * @deprecated Use `effectHint: "none"` instead.
-         */
-        // TODO: Remove the boolean hints once the enum hints reach Chrome's stable channel.
-        readOnlyHint?: boolean;
-        /**
-         * If `true`, indicates the tool may return content from untrusted sources.
-         * @default false
-         * @deprecated Use `outputTrustHint: "untrusted"` instead.
-         */
-        untrustedContentHint?: boolean;
-        /**
-         * If `true`, indicates that executing the tool will result in consequential actions that are significant, real-world, or non-reversible, ex: booking a flight, transferring money.
-         * @default false
-         * @deprecated Use `effectHint: "consequential"` instead.
-         */
-        consequentialHint?: boolean;
-        /**
-         * If `true`, indicates that the tool is intended for debugging and developer tooling rather than end-user interactions.
-         * @default false
-         * @deprecated Use `audienceHint: "developer"` instead.
-         */
-        debugging?: boolean;
     }
 
     /**
@@ -185,25 +159,6 @@ namespace WebMCP {
          * The function to execute when the tool is called.
          */
         execute: ToolExecuteCallback;
-    }
-
-    /** A `ToolManagerTool` whose execute input and output are inferred from its input and output schemas. */
-    type ToolManagerToolFromSchema<TInputSchema extends object = object, TOutputSchema extends object = object> = Omit<ToolManagerTool, "naturalLanguageProperties" | "execute"> & {
-        naturalLanguageProperties?: Omit<NaturalLanguageProperties, "inputSchema" | "outputSchema"> & {
-            inputSchema: TInputSchema;
-            outputSchema: TOutputSchema;
-        };
-        execute: InferredToolExecuteCallback<InferToolInput<TInputSchema>, InferJsonSchema<TOutputSchema>>;
-    };
-
-    /**
-     * Options for registering a tool.
-     */
-    interface ToolManagerRegisterToolOptions {
-        /**
-         * An AbortSignal that unregisters the tool when aborted. It is the only way to unregister a tool.
-         */
-        signal?: AbortSignal;
         /**
          * The origins of the documents this tool is exposed to, besides same-origin documents.
          * Those documents must also list this document's origin in `ToolSourceOptions.fromOrigins`. `"*"` is not accepted.
@@ -217,11 +172,49 @@ namespace WebMCP {
          */
         composedUnderAncestorOrigins?: string[];
         /**
-         * A list of origins that are allowed to call this tool.
-         * @deprecated Use `exposedToOrigins` instead. Browsers ignore the one they don't know, so pass both to support both.
+         * An AbortSignal that unregisters the tool when aborted. It is the only way to unregister a tool.
          */
-        // TODO: Remove once `exposedToOrigins` reaches Chrome's stable channel.
-        exposedTo?: string[];
+        signal?: AbortSignal;
+    }
+
+    /** A `ToolManagerTool` whose execute input and output are inferred from its input and output schemas. */
+    type ToolManagerToolFromSchema<TInputSchema extends object = object, TOutputSchema extends object = object> = Omit<ToolManagerTool, "naturalLanguageProperties" | "execute"> & {
+        naturalLanguageProperties?: Omit<NaturalLanguageProperties, "inputSchema" | "outputSchema"> & {
+            inputSchema: TInputSchema;
+            outputSchema: TOutputSchema;
+        };
+        execute: InferredToolExecuteCallback<InferToolInput<TInputSchema>, InferJsonSchema<TOutputSchema>>;
+    };
+
+    /**
+     * Metadata about the behavior of a tool registered with the model context.
+     * @deprecated Use `ToolAnnotations` with `window.toolManager.registerTool()` instead.
+     */
+    interface ModelContextToolAnnotations {
+        /**
+         * If `true`, the tool does not modify any state and only reads data.
+         * @default false
+         * @deprecated Use `ToolAnnotations.effectHint: "none"` instead.
+         */
+        readOnlyHint?: boolean;
+        /**
+         * If `true`, indicates the tool may return content from untrusted sources.
+         * @default false
+         * @deprecated Use `ToolAnnotations.outputTrustHint: "untrusted"` instead.
+         */
+        untrustedContentHint?: boolean;
+        /**
+         * If `true`, indicates that executing the tool will result in consequential actions that are significant, real-world, or non-reversible, ex: booking a flight, transferring money.
+         * @default false
+         * @deprecated Use `ToolAnnotations.effectHint: "consequential"` instead.
+         */
+        consequentialHint?: boolean;
+        /**
+         * If `true`, indicates that the tool is intended for debugging and developer tooling rather than end-user interactions.
+         * @default false
+         * @deprecated Use `ToolAnnotations.audienceHint: "developer"` instead.
+         */
+        debugging?: boolean;
     }
 
     /**
@@ -257,7 +250,7 @@ namespace WebMCP {
         /**
          * Metadata about the tool's behavior.
          */
-        annotations?: ToolAnnotations;
+        annotations?: ModelContextToolAnnotations;
     }
 
     /**
@@ -271,9 +264,19 @@ namespace WebMCP {
     };
 
     /**
-     * @deprecated Use `ToolManagerRegisterToolOptions` instead.
+     * Options for registering a tool with the model context.
+     * @deprecated Use the `signal` and `exposedToOrigins` members of `ToolManagerTool` instead.
      */
-    type ModelContextRegisterToolOptions = ToolManagerRegisterToolOptions;
+    interface ModelContextRegisterToolOptions {
+        /**
+         * An AbortSignal that can be used to unregister the tool.
+         */
+        signal?: AbortSignal;
+        /**
+         * A list of origins that are allowed to call this tool.
+         */
+        exposedTo?: string[];
+    }
 
     /**
      * Options for constructing a `ToolSource`.
@@ -469,7 +472,7 @@ interface Tool {
     readonly name: string;
     /**
      * A human-readable label for the tool. It is the same value provided at tool registration, via `NaturalLanguageProperties.title`,
-     * or the empty string if the tool was registered without one.
+     * or the empty string if the tool was registered without natural language properties or without a title.
      */
     readonly title: string;
     /**
@@ -505,7 +508,8 @@ interface Tool {
     /**
      * Metadata about the tool's behavior, matching `NaturalLanguageProperties.annotations`, or `null` if the tool was registered without any.
      */
-    readonly annotations: WebMCP.ToolAnnotations | null;
+    // TODO: Remove `ModelContextToolAnnotations` together with `ModelContext`. Only tools registered with `document.modelContext` have the boolean hints.
+    readonly annotations: (WebMCP.ToolAnnotations & WebMCP.ModelContextToolAnnotations) | null;
     /**
      * Executes the tool on the document it was registered on.
      * The input and the result are copied as JSON, or structured-cloned if the tool has no natural language properties.
@@ -535,13 +539,12 @@ interface ToolManager {
      * Note: when execute declares no parameters (e.g. `() => ({ status: "ok" })`), TypeScript checks it before
      * inferring the output schema, so returned `enum`/`const` literals are widened (e.g. to `string`) and rejected.
      * Declaring the input parameter (e.g. `(input) => ...`) avoids this.
-     * @param tool The tool definition.
-     * @param options Registration options.
+     * @param tool The tool definition and its registration options.
      * @returns A promise that resolves once the tool is registered. It rejects with an `InvalidStateError` if the name is invalid or already registered, the description is empty,
-     * or the document is not fully active; with a `SecurityError` if an origin in `options` isn't potentially trustworthy; with a `TypeError` if a schema doesn't serialize to a JSON object;
-     * and with the abort reason if `options.signal` is already aborted.
+     * or the document is not fully active; with a `SecurityError` if an origin in `exposedToOrigins` or `composedUnderAncestorOrigins` isn't potentially trustworthy; with a `TypeError` if a schema doesn't serialize to a JSON object;
+     * and with the abort reason if `signal` is already aborted.
      */
-    registerTool<const TInputSchema extends object = object, const TOutputSchema extends object = object>(tool: WebMCP.ToolManagerToolFromSchema<TInputSchema, TOutputSchema>, options?: WebMCP.ToolManagerRegisterToolOptions): Promise<void>;
+    registerTool<const TInputSchema extends object = object, const TOutputSchema extends object = object>(tool: WebMCP.ToolManagerToolFromSchema<TInputSchema, TOutputSchema>): Promise<void>;
     /**
      * Signals that the document is asynchronously registering or updating its tools, and that tool
      * consumers should wait until `promise` settles (or a timeout elapses) before reading the document's tools.

@@ -186,13 +186,15 @@ test('supports tool annotations', () => {
         effectHint?: 'unknown' | 'none' | 'modifies' | 'consequential';
         outputTrustHint?: 'unknown' | 'trusted' | 'untrusted';
         audienceHint?: 'unknown' | 'user' | 'developer';
+    }>();
+    expectTypeOf<WebMCP.ModelContextToolAnnotations>().toEqualTypeOf<{
         readOnlyHint?: boolean;
         untrustedContentHint?: boolean;
         consequentialHint?: boolean;
         debugging?: boolean;
     }>();
-    expectTypeOf<WebMCP.ModelContextTool['annotations']>().toEqualTypeOf<WebMCP.ToolAnnotations | undefined>();
-    expectTypeOf<WebMCP.Tool['annotations']>().toEqualTypeOf<WebMCP.ToolAnnotations | null>();
+    expectTypeOf<WebMCP.ModelContextTool['annotations']>().toEqualTypeOf<WebMCP.ModelContextToolAnnotations | undefined>();
+    expectTypeOf<WebMCP.Tool['annotations']>().toEqualTypeOf<(WebMCP.ToolAnnotations & WebMCP.ModelContextToolAnnotations) | null>();
 });
 
 test('infers execute output from an output schema', () => {
@@ -313,7 +315,9 @@ test('exposes discovered tools as read-only Tool objects', async () => {
     expectTypeOf(tool.outputSchema).toEqualTypeOf<object | null>();
     expectTypeOf(tool.source).toEqualTypeOf<WindowProxy | null>();
     expectTypeOf(tool.origin).toEqualTypeOf<string>();
-    expectTypeOf(tool.annotations).toEqualTypeOf<WebMCP.ToolAnnotations | null>();
+    expectTypeOf(tool.annotations?.effectHint).toEqualTypeOf<WebMCP.ToolEffect | undefined>();
+    // Kept for tools registered with document.modelContext.
+    expectTypeOf(tool.annotations?.readOnlyHint).toEqualTypeOf<boolean | undefined>();
 
     // @ts-expect-error Tool attributes are read-only.
     tool.name = 'renamed';
@@ -423,17 +427,44 @@ test('infers toolManager input and output from natural language properties', () 
             },
             annotations: { effectHint: 'none', outputTrustHint: 'trusted', audienceHint: 'user' },
         },
-    }, {
-        signal: new AbortController().signal,
         exposedToOrigins: ['https://example.com'],
         composedUnderAncestorOrigins: ['*'],
+        signal: new AbortController().signal,
     });
 
     expectTypeOf(registered).toEqualTypeOf<Promise<void> | undefined>();
-    expectTypeOf<WebMCP.ToolManagerRegisterToolOptions>().toEqualTypeOf<{
-        signal?: AbortSignal;
+    expectTypeOf<WebMCP.ToolManagerTool>().toEqualTypeOf<{
+        name: string;
+        naturalLanguageProperties?: WebMCP.NaturalLanguageProperties;
+        execute: WebMCP.ToolExecuteCallback;
         exposedToOrigins?: string[];
         composedUnderAncestorOrigins?: string[];
+        signal?: AbortSignal;
+    }>();
+});
+
+test('rejects registration options outside the toolManager tool, or with their old names', () => {
+    const execute = () => 'ok';
+
+    // @ts-expect-error registerTool() takes the options as members of the tool.
+    void window.toolManager?.registerTool({ name: 'second-argument', execute }, { signal: new AbortController().signal });
+    void window.toolManager?.registerTool({
+        name: 'old-option-name',
+        execute,
+        // @ts-expect-error exposedTo was renamed to exposedToOrigins.
+        exposedTo: ['https://example.com'],
+    });
+});
+
+test('keeps the registration options of the deprecated modelContext', () => {
+    void document.modelContext?.registerTool({
+        name: 'legacy-options',
+        description: 'Passes its options as a second argument.',
+        execute: () => null,
+    }, { signal: new AbortController().signal, exposedTo: ['https://example.com'] });
+
+    expectTypeOf<WebMCP.ModelContextRegisterToolOptions>().toEqualTypeOf<{
+        signal?: AbortSignal;
         exposedTo?: string[];
     }>();
 });
@@ -532,7 +563,6 @@ test('supports Tool.execute', async () => {
 
     expectTypeOf<WebMCP.ToolExecuteOptions>().toEqualTypeOf<{ signal?: AbortSignal }>();
     expectTypeOf<WebMCP.ModelContextExecuteToolOptions>().toEqualTypeOf<WebMCP.ToolExecuteOptions>();
-    expectTypeOf<WebMCP.ModelContextRegisterToolOptions>().toEqualTypeOf<WebMCP.ToolManagerRegisterToolOptions>();
 });
 
 test('rejects annotation hints outside their enums', () => {
@@ -544,6 +574,17 @@ test('rejects annotation hints outside their enums', () => {
             outputSchema: {},
             // @ts-expect-error effectHint is a ToolEffect.
             annotations: { effectHint: 'destructive' },
+        },
+        execute: () => null,
+    });
+    void window.toolManager?.registerTool({
+        name: 'boolean-hint',
+        naturalLanguageProperties: {
+            description: 'Uses a hint that only document.modelContext reads.',
+            inputSchema: {},
+            outputSchema: {},
+            // @ts-expect-error readOnlyHint was replaced by effectHint.
+            annotations: { readOnlyHint: true },
         },
         execute: () => null,
     });
