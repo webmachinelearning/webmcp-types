@@ -69,22 +69,24 @@ you may need the following in `webpack.config.js`:
 
 ### Infer types from schemas
 
-When `inputSchema` and `outputSchema` are written inline, `registerTool()` infers the type of
+When `inputSchema` and `outputSchema` are written inline, `toolManager.registerTool()` infers the type of
 `execute`'s input and checks its return value against the output schema:
 
 ```ts
-document.modelContext?.registerTool({
+window.toolManager?.registerTool({
   name: "search",
-  description: "Searches the catalog.",
-  inputSchema: {
-    type: "object",
-    properties: { query: { type: "string" }, limit: { type: "integer" } },
-    required: ["query"],
-  },
-  outputSchema: {
-    type: "object",
-    properties: { results: { type: "array", items: { type: "string" } } },
-    required: ["results"],
+  naturalLanguageProperties: {
+    description: "Searches the catalog.",
+    inputSchema: {
+      type: "object",
+      properties: { query: { type: "string" }, limit: { type: "integer" } },
+      required: ["query"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: { results: { type: "array", items: { type: "string" } } },
+      required: ["results"],
+    },
   },
   // input: { query: string; limit?: number }
   // return type: { results: string[] } (or a Promise of it)
@@ -92,13 +94,39 @@ document.modelContext?.registerTool({
 });
 ```
 
-Tools without schemas, or whose schemas are typed as a plain `object`, fall back to a
+Tools without `naturalLanguageProperties`, or whose schemas are typed as a plain `object`, fall back to a
 `Record<string, unknown>` input and an `unknown` return type.
+
+The deprecated `document.modelContext.registerTool()` infers the same types from its top-level
+`inputSchema` and `outputSchema`.
 
 > [!NOTE]
 > If `execute` declares no parameters (e.g. `() => ({ status: "ok" })`), TypeScript checks it before
 > inferring the output schema, so returned `enum`/`const` values are widened (e.g. to `string`) and
 > rejected. Declaring the input parameter (e.g. `(input) => ...`) avoids this.
+
+### Discover and execute tools
+
+`ToolSource` tracks the tools of a window, and `Tool.execute()` runs one:
+
+```ts
+const toolSource = new ToolSource(iframe.contentWindow!, { fromOrigins: ["https://example.com"] });
+toolSource.onchange = async () => {
+  const search = toolSource.tools.find((tool) => tool.name === "search");
+  try {
+    console.log(await search?.execute({ query: "tea" }));
+  } catch (error) {
+    // The tool itself rejected; error.cause is a copy of what it rejected with.
+    if (error instanceof ToolExecutionError) console.error(error.cause);
+  }
+};
+```
+
+A cross-origin document's tools are only listed if it registered them with `exposedToOrigins` naming
+this document's origin.
+
+`Tool`, `ToolManager`, `ToolSource` and `ToolExecutionError` are declared as globals. Check
+`"ToolSource" in globalThis` before using them in a browser that may not support them.
 
 ### Run the type tests
 
